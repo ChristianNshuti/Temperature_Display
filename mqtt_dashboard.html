@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MQTT Temperature Dashboard</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background: #f4f7fb;
+      color: #333;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 8px;
+      padding: 20px 25px;
+      box-shadow: 0 15px 35px rgba(0,0,0,0.08);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 26px;
+    }
+    label {
+      display: block;
+      margin-top: 15px;
+      font-weight: 600;
+    }
+    input[type="text"],
+    input[type="number"],
+    input[type="password"],
+    button {
+      width: 100%;
+      padding: 10px 12px;
+      margin-top: 6px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 15px;
+      box-sizing: border-box;
+    }
+    button {
+      background: #2f80ed;
+      color: white;
+      border: none;
+      cursor: pointer;
+      margin-top: 20px;
+    }
+    button:disabled {
+      background: #94b5f4;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 6px;
+      background: #eff6ff;
+      border: 1px solid #dbeafe;
+      color: #1d4ed8;
+    }
+    .display {
+      margin-top: 20px;
+      padding: 18px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+    .display h2 {
+      margin-top: 0;
+      font-size: 20px;
+    }
+    .display p {
+      font-size: 18px;
+      margin: 8px 0;
+    }
+    .history {
+      margin-top: 14px;
+      max-height: 220px;
+      overflow-y: auto;
+      background: #fff;
+      border: 1px solid #d1d5db;
+      padding: 10px;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 14px;
+      white-space: pre-wrap;
+    }
+    .hint {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #475569;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>MQTT Temperature Dashboard</h1>
+    <p class="hint">Click the button below to connect to the Arduino temperature feed.</p>
+
+    <label for="broker">Broker host/IP</label>
+    <input type="text" id="broker" value="157.173.101.159" disabled />
+
+    <label for="port">Broker WebSocket port</label>
+    <input type="number" id="port" value="9001" disabled />
+
+    <label for="path">WebSocket path</label>
+    <input type="text" id="path" value="/mqtt" disabled />
+
+    <label for="topic">Topic</label>
+    <input type="text" id="topic" value="arduino/christian/temperature" disabled />
+
+    <label for="username">MQTT username</label>
+    <input type="text" id="username" value="user261" disabled />
+
+    <label for="password">MQTT password</label>
+    <input type="password" id="password" value="Z!M7Q@K2" disabled />
+
+    <button id="connectBtn">Connect and subscribe</button>
+
+    <div class="status" id="status">Disconnected</div>
+
+    <div class="display">
+      <h2>Live temperature</h2>
+      <p id="liveValue">--</p>
+      <div class="history" id="history">No messages yet.</div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.1.0/mqtt.min.js"></script>
+  <script>
+    const statusEl = document.getElementById('status');
+    const liveValueEl = document.getElementById('liveValue');
+    const historyEl = document.getElementById('history');
+    const connectBtn = document.getElementById('connectBtn');
+
+    let client = null;
+
+    function logMessage(message) {
+      const timestamp = new Date().toLocaleTimeString();
+      const line = `${timestamp}  ${message}`;
+      if (historyEl.textContent === 'No messages yet.') {
+        historyEl.textContent = line;
+      } else {
+        historyEl.textContent = line + '\n' + historyEl.textContent;
+      }
+    }
+
+    function setStatus(text, error = false) {
+      statusEl.textContent = text;
+      statusEl.style.background = error ? '#fee2e2' : '#eff6ff';
+      statusEl.style.color = error ? '#b91c1c' : '#1d4ed8';
+      statusEl.style.borderColor = error ? '#fecaca' : '#dbeafe';
+    }
+
+    function connect() {
+      const broker = document.getElementById('broker').value.trim();
+      const port = Number(document.getElementById('port').value.trim()) || 9001;
+      const path = document.getElementById('path').value.trim() || '/mqtt';
+      const topic = document.getElementById('topic').value.trim();
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const clientId = 'mqtt-dashboard-' + Math.random().toString(36).substr(2, 9);
+
+      if (!broker || !topic) {
+        setStatus('Broker and topic are required.', true);
+        return;
+      }
+
+      if (client) {
+        client.end(true);
+        client = null;
+      }
+
+      setStatus('Connecting...');
+      connectBtn.disabled = true;
+
+      const url = `ws://${broker}:${port}${path}`;
+
+      try {
+        client = mqtt.connect(url, {
+          clientId: clientId,
+          username: username || undefined,
+          password: password || undefined,
+          clean: true,
+          reconnectPeriod: 1000,
+        });
+      } catch (error) {
+        setStatus('Connection error: ' + error.message, true);
+        connectBtn.disabled = false;
+        return;
+      }
+
+      client.on('connect', () => {
+        setStatus(`Connected. Subscribed to ${topic}`);
+        client.subscribe(topic, (err) => {
+          if (err) {
+            setStatus('Subscribe failed: ' + err.message, true);
+          }
+        });
+        connectBtn.disabled = false;
+      });
+
+      client.on('message', (receivedTopic, message) => {
+        const payload = message.toString();
+        liveValueEl.textContent = payload + ' °C';
+        logMessage(`Topic: ${receivedTopic}  Value: ${payload}`);
+      });
+
+      client.on('error', (error) => {
+        setStatus('Connection error: ' + error.message, true);
+        connectBtn.disabled = false;
+      });
+
+      client.on('offline', () => {
+        setStatus('Offline - will reconnect...', true);
+      });
+    }
+
+    connectBtn.addEventListener('click', connect);
+  </script>
+</body>
+</html>
